@@ -238,7 +238,10 @@ def test_task_verifier_env_resolves_the_judge_url_from_the_container_alias(monke
     assert 'OPENAI_API_KEY = "${OPENAI_API_KEY}"' in block.splitlines()
     # Only the allowed alias is honoured; other values keep the variable's own name.
     forged = _verifier_env_block({"OPENAI_BASE_URL": "${AWS_SECRET_ACCESS_KEY}", "OPENAI_API_KEY": "${NVIDIA_API_KEY}"})
-    assert set(forged.splitlines()) == {'OPENAI_BASE_URL = "${OPENAI_BASE_URL}"', 'OPENAI_API_KEY = "${OPENAI_API_KEY}"'}
+    assert set(forged.splitlines()) == {
+        'OPENAI_BASE_URL = "${OPENAI_BASE_URL}"',
+        'OPENAI_API_KEY = "${OPENAI_API_KEY}"',
+    }
 
 
 def test_harbor_parent_environment_carries_the_container_judge_url(monkeypatch):

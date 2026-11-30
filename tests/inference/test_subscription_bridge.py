@@ -16,7 +16,7 @@ import pytest
 from click.testing import CliRunner
 
 from skillevaluator.bridge_command import load_or_create_token
-from skillevaluator.inference import LLMClient, LLMClientError, LLMClientRefusedError
+from skillevaluator.inference import LLMClient, LLMClientRefusedError
 from skillevaluator.inference import subscription_bridge as bridge
 from skillevaluator.inference.cli_backend import SubscriptionCLIError
 from skillevaluator.inference.types import EmptyLLMResponseError
@@ -235,7 +235,7 @@ def test_llm_client_uses_the_bridge_as_openai_compatible_provider(served, monkey
     set_reply(SubscriptionCLIError("codex exited with status 1"))
     with pytest.raises(Exception) as excinfo:
         LLMClient(max_retries=0).completions("sys", "user")
-    assert getattr(excinfo.value, "status_code", None) == 502 or isinstance(excinfo.value, LLMClientError)
+    assert getattr(excinfo.value, "status_code", None) == 502
 
 
 def test_concurrency_is_bounded(monkeypatch):

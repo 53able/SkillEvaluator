@@ -3263,7 +3263,6 @@ SUBSCRIPTION_AGENT_CREDENTIAL_SOURCES = {"claude-code": "CLAUDE_CODE_OAUTH_TOKEN
 _SUBSCRIPTION_AGENT_ENV_NAMES = frozenset(
     {"CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_FORCE_OAUTH", "CODEX_AUTH_JSON_PATH", "CODEX_FORCE_AUTH_JSON"}
 )
-_TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 
 
 # Opt-in: sign-in variables such as CLAUDE_CODE_OAUTH_TOKEN are often already
@@ -3290,7 +3289,11 @@ def _subscription_agent_credentials(agent: str) -> dict[str, str]:
     if agent == "codex":
         if auth_path := os.environ.get("CODEX_AUTH_JSON_PATH", "").strip():
             return {"CODEX_AUTH_JSON_PATH": auth_path}
-        if os.environ.get("CODEX_FORCE_AUTH_JSON", "").strip().lower() in _TRUE_VALUES:
+        from harbor.utils.env import parse_bool_env_value
+
+        # The same reading Harbor's Codex agent applies to this variable.
+        force = os.environ.get("CODEX_FORCE_AUTH_JSON", "").strip()
+        if force and parse_bool_env_value(force, name="CODEX_FORCE_AUTH_JSON", default=False):
             return {"CODEX_FORCE_AUTH_JSON": "1"}
     return {}
 

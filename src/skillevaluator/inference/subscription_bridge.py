@@ -170,10 +170,6 @@ class SubscriptionBridgeHandler(BaseHTTPRequestHandler):
     server_version = "SkillEvaluatorSubscriptionBridge"
     sys_version = ""
 
-    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - BaseHTTPRequestHandler signature
-        # Request lines only; bodies and headers (the bearer token) are never logged.
-        super().log_message(format, *args)
-
     def _send_json(self, status: int, body: Mapping[str, Any], headers: Mapping[str, str] | None = None) -> None:
         data = json.dumps(body).encode("utf-8")
         self.send_response(status)
