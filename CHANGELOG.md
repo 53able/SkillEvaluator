@@ -6,6 +6,13 @@ All notable changes to SkillEvaluator are documented in this file.
 
 ### Added
 
+- Add the `claude-cli` and `codex-cli` LLM providers, which send evaluator
+  requests through a signed-in Claude Code or Codex CLI so a Claude or ChatGPT
+  subscription pays instead of an API key. They serve Tier 1 LLM checks,
+  Tier 2 duplicate verdicts, dataset generation and Tier 3 feedback chat.
+  Tier 3 runs and embeddings still need an API provider and reject them with a
+  configuration error.
+
 - All-tier CI accepts an optional digest-pinned Tier 3 runtime for Docker mode
   on Linux x86-64. GitHub uses `tier3-image` and GitLab uses
   `SKILL_EVAL_TIER3_IMAGE`. Tier 3 findings and incomplete runs stay advisory.

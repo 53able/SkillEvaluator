@@ -62,6 +62,7 @@ from skillevaluator.provider_config import (
     get_adc_token_expiry,
     is_claude_5_5_or_later,
     refresh_host_vertex_adc_environment,
+    reject_subscription_provider,
     resolve_llm_provider,
 )
 from skillevaluator.publication_identity import (
@@ -5812,7 +5813,7 @@ def _run_harbor_eval_impl(
     evaluator_skill_path = _evaluator_skill_path
 
     try:
-        provider = resolve_llm_provider()
+        provider = reject_subscription_provider(resolve_llm_provider())
         config, config_path = load_evals_config(evaluator_skill_path)
     except (ProviderConfigurationError, EvalsConfigError) as exc:
         reporter.emit(ProgressEvent(stage="configuration", state="failed", detail=str(exc)))

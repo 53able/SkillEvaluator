@@ -22,7 +22,7 @@ from rich.console import Console
 from rich.table import Table
 
 from skillevaluator import __version__
-from skillevaluator.provider_config import resolve_llm_provider
+from skillevaluator.provider_config import reject_subscription_provider, resolve_llm_provider
 from skillevaluator.tier3.eval_core.atif_helpers import (
     extract_tool_calls_as_dicts,
     get_final_response,
@@ -740,7 +740,7 @@ def validate_grader(
             raise ValueError("output directory must be empty (prevents stale attempt evidence)")
         provider, provider_env, judge_config = None, {}, {}
         if preflight is None or preflight["status"] == "ready":
-            provider = resolve_llm_provider()
+            provider = reject_subscription_provider(resolve_llm_provider())
             from skillevaluator.tier3.harbor.runner import _judge_model_config, _provider_environment
 
             provider_env = _provider_environment(provider)

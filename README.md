@@ -179,6 +179,9 @@ Tier 3 uses Docker by default. Use `--tiers 1,2` to skip it. See
 [Run the combined pipeline](#run-the-combined-pipeline), the
 [Build walkthrough](docs/quickstart.mdx#use-nvidia-build) and [provider configuration](docs/configuration.mdx).
 
+No API key? `SKILL_EVAL_LLM_PROVIDER=claude-cli` or `codex-cli` uses a CLI
+[subscription](docs/configuration.mdx#use-a-claude-or-chatgpt-subscription).
+
 ## Bring skill evaluation to your repository
 
 > **Start here: [Repository integration guide](https://docs.nvidia.com/skills/skillevaluator/repository-integration)**,

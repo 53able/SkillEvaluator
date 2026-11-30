@@ -1220,7 +1220,11 @@ def _offer_local_runtime_install(raw_agents: str | None) -> None:
     import shlex
     import sys
 
-    from skillevaluator.provider_config import ProviderConfigurationError, resolve_llm_provider
+    from skillevaluator.provider_config import (
+        ProviderConfigurationError,
+        reject_subscription_provider,
+        resolve_llm_provider,
+    )
     from skillevaluator.tier3.commands import resolve_agents
     from skillevaluator.tier3.harbor.local_runtime import (
         install_local_runtime,
@@ -1231,7 +1235,7 @@ def _offer_local_runtime_install(raw_agents: str | None) -> None:
 
     # Without a provider Tier 3 cannot run, so there is nothing to install yet; Tier 3 reports why.
     try:
-        agents = resolve_agents(raw_agents, provider=resolve_llm_provider().provider)
+        agents = resolve_agents(raw_agents, provider=reject_subscription_provider(resolve_llm_provider()).provider)
     except (ProviderConfigurationError, ValueError):
         return
     for agent in missing_local_runtimes(agents):

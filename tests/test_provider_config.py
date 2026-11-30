@@ -375,7 +375,7 @@ def test_nvidia_build_is_inferred_from_its_public_key() -> None:
         (
             resolve_llm_provider,
             "SKILL_EVAL_LLM_PROVIDER",
-            {"anthropic", "bedrock", "nv_build", "openai", "openai-compatible"},
+            {"anthropic", "bedrock", "claude-cli", "codex-cli", "nv_build", "openai", "openai-compatible"},
         ),
         (
             resolve_embedding_provider,
@@ -470,7 +470,8 @@ def test_llm_provider_error_lists_supported_choices() -> None:
 
     assert (
         str(exc_info.value)
-        == "SKILL_EVAL_LLM_PROVIDER must be one of: anthropic, bedrock, nv_build, openai, openai-compatible."
+        == "SKILL_EVAL_LLM_PROVIDER must be one of: anthropic, bedrock, claude-cli, codex-cli, nv_build, openai, "
+        "openai-compatible."
     )
 
 

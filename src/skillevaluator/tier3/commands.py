@@ -29,7 +29,11 @@ from rich.text import Text
 from skillevaluator import __version__
 from skillevaluator.evaluation.results import DatasetGenerationError, DatasetGenerationResult
 from skillevaluator.evaluation.tier3_report import render_agent_eval_html_report
-from skillevaluator.provider_config import ProviderConfigurationError, resolve_llm_provider
+from skillevaluator.provider_config import (
+    ProviderConfigurationError,
+    reject_subscription_provider,
+    resolve_llm_provider,
+)
 from skillevaluator.tier3.case_ids import safe_child, validate_case_id, validate_case_ids
 from skillevaluator.tier3.dataset_coverage import dataset_coverage_result
 from skillevaluator.tier3.dataset_utils import DATASET_EXTENSIONS, load_dataset_entries_with_format
@@ -715,7 +719,7 @@ def evaluate(
 
     if agents is None:
         try:
-            provider = resolve_llm_provider()
+            provider = reject_subscription_provider(resolve_llm_provider())
         except ProviderConfigurationError as exc:
             raise ValueError(f"A public LLM provider is required for live evaluation: {exc}") from exc
         agent_list = resolve_agents(None, provider=provider.provider)
@@ -754,7 +758,7 @@ def evaluate(
 
         if agents is not None:
             try:
-                resolve_llm_provider()
+                reject_subscription_provider(resolve_llm_provider())
             except ProviderConfigurationError as exc:
                 raise ValueError(f"A public LLM provider is required for live evaluation: {exc}") from exc
 
@@ -922,7 +926,7 @@ def readiness_rows(
     model_resolution: dict[str, tuple[str, str]] = {}
     runtime_plans: dict[str, Any] = {}
     try:
-        provider = resolve_llm_provider()
+        provider = reject_subscription_provider(resolve_llm_provider())
     except ProviderConfigurationError as exc:
         rows.append(("Public LLM provider", "fail", str(exc)))
     else:

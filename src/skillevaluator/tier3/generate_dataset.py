@@ -1229,10 +1229,14 @@ def _run_agent_collect_trajectories(
         print("  Skipping agent run — using initial cases without refinement.")
         return failed("Docker is not available; Harbor requires Docker.")
 
-    from skillevaluator.provider_config import ProviderConfigurationError, resolve_llm_provider
+    from skillevaluator.provider_config import (
+        ProviderConfigurationError,
+        reject_subscription_provider,
+        resolve_llm_provider,
+    )
 
     try:
-        resolve_llm_provider()
+        reject_subscription_provider(resolve_llm_provider())
     except ProviderConfigurationError as exc:
         print(f"  Warning: public LLM provider is not configured ({exc}).")
         print("  Skipping agent run — using initial cases without refinement.")

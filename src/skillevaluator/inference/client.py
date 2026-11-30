@@ -51,6 +51,7 @@ from skillevaluator.provider_config import (
     CHAT_DEFAULT_MODELS,
     MAX_COMPLETION_TOKENS,
     OPENAI_BASE_URL,
+    SUBSCRIPTION_PROVIDERS,
     ProviderConfig,
     ProviderConfigurationError,
     _supports_custom_temperature,
@@ -755,7 +756,7 @@ class LLMClient:
 
         config = self._resolved_config()
 
-        if config.provider == "bedrock":
+        if config.provider == "bedrock" or config.is_subscription:
             self._client = config
             return self._client
 
@@ -868,6 +869,17 @@ class LLMClient:
         def _invoke_provider() -> str:
             nonlocal answered_by
             use_schema = response_schema is not None and target_key not in _SCHEMA_UNSUPPORTED_TARGETS
+            if config.is_subscription:
+                from skillevaluator.inference.cli_backend import complete_with_cli
+
+                content, answered_by = complete_with_cli(
+                    config,
+                    system_prompt,
+                    turns,
+                    response_schema=response_schema if use_schema else None,
+                    timeout=self._timeout,
+                )
+                return content
             if config.provider == "anthropic":
                 fallback_model = (
                     anthropic_refusal_fallback_model(config.model)
@@ -1101,6 +1113,8 @@ class LLMClient:
 
 
 def _litellm_model(provider: str, model: str) -> str:
+    if provider in SUBSCRIPTION_PROVIDERS:
+        return f"{provider}/{model}"
     if provider == "bedrock":
         return f"bedrock/{model}"
     if provider == "anthropic":

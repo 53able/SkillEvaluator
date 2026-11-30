@@ -91,7 +91,7 @@ def evaluate_plugin(
 
     from skillevaluator.models.result import Severity
     from skillevaluator.plugin_inventory import plugin_inventory_for_root
-    from skillevaluator.provider_config import resolve_llm_provider
+    from skillevaluator.provider_config import reject_subscription_provider, resolve_llm_provider
     from skillevaluator.tier3.commands import parse_agents, resolve_agents, validate_agents
     from skillevaluator.tier3.dataset_utils import DATASET_EXTENSIONS
     from skillevaluator.tier3.nemo_gym.backend import HARBOR_BACKEND, normalize_backend
@@ -148,7 +148,7 @@ def evaluate_plugin(
     package = prepare_runtime_package(inventory, expected=expected, blocking_findings=blocking)
     agents = parse_agents(options.agents)
     if options.agents is None:
-        agents = resolve_agents(None, provider=resolve_llm_provider().provider)
+        agents = resolve_agents(None, provider=reject_subscription_provider(resolve_llm_provider()).provider)
     if not agents or validate_agents(agents):
         raise ValueError("Select supported agents with --agents")
     options = replace(options, agents=",".join(agents), results_dir=results_dir)

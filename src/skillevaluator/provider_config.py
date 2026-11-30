@@ -19,6 +19,7 @@ import uuid
 from collections.abc import Callable, Iterator, Mapping, MutableMapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from pathlib import Path
 from urllib.parse import quote, unquote_to_bytes, urlsplit, urlunsplit
 
 import idna
@@ -55,6 +56,18 @@ CHAT_DEFAULT_NVIDIA = "nvidia/nemotron-3.5-lightning-30b-a3b"
 # Gateway catalog IDs are independent of native-provider model names. Operators
 # can override these defaults without changing the configured endpoint or key.
 CHAT_DEFAULT_GATEWAY = "nvidia/nvidia/nemotron-3-super-120b-long-ctx"
+# Subscription providers run a locally signed-in agent CLI (Claude Code or
+# Codex) instead of calling a provider API with a key. ``default`` leaves the
+# model choice to the CLI, which picks the default for the signed-in plan.
+CLI_DEFAULT_MODEL = "default"
+SUBSCRIPTION_PROVIDERS = frozenset({"claude-cli", "codex-cli"})
+# Environment variables that name the CLI executable for each subscription provider.
+SUBSCRIPTION_CLI_ENV = {"claude-cli": "SKILL_EVAL_CLAUDE_CLI", "codex-cli": "SKILL_EVAL_CODEX_CLI"}
+_SUBSCRIPTION_CLI_DEFAULT = {"claude-cli": "claude", "codex-cli": "codex"}
+_SUBSCRIPTION_LOGIN_HINT = {
+    "claude-cli": "claude auth login   (or set CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`)",
+    "codex-cli": "codex login",
+}
 # Lower-cost OpenAI alternative for ``SKILL_EVAL_LLM_MODEL`` overrides.
 CHAT_CHEAP_OPENAI = "gpt-5.4-mini"
 
@@ -94,7 +107,9 @@ _EMBEDDING_DEFAULT_MODELS = {
     "nv_build": EMBEDDING_DEFAULT_NVIDIA,
     "openai-compatible": EMBEDDING_DEFAULT_GATEWAY,
 }
-_SUPPORTED_PROVIDERS = frozenset({"openai", "anthropic", "nv_build", "bedrock", "openai-compatible"})
+_SUPPORTED_PROVIDERS = frozenset(
+    {"openai", "anthropic", "nv_build", "bedrock", "openai-compatible", *SUBSCRIPTION_PROVIDERS}
+)
 _ANTHROPIC_DNS_LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
 _ANTHROPIC_INTERNAL_LABEL_RE = re.compile(r"^[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?$")
 _ANTHROPIC_IPV6_ZONE_RE = re.compile(r"^[A-Za-z0-9._~-]+$")
@@ -237,6 +252,13 @@ class ProviderConfig:
     # pairs so the frozen dataclass stays hashable. Values may be secrets: never
     # print them. ``extra_headers_dict`` returns them in SDK form.
     extra_headers: tuple[tuple[str, str], ...] = field(default=(), repr=False)
+    # Absolute path of the signed-in agent CLI for a subscription provider.
+    cli_path: str | None = None
+
+    @property
+    def is_subscription(self) -> bool:
+        """Return whether requests go through a signed-in agent CLI instead of a provider API."""
+        return self.provider in SUBSCRIPTION_PROVIDERS
 
     def extra_headers_dict(self) -> dict[str, str]:
         """Return the extra headers as the mapping the OpenAI SDK expects."""
@@ -552,7 +574,7 @@ def resolve_llm_provider(environ: Mapping[str, str] | None = None) -> ProviderCo
     _validate_provider(provider, variable="SKILL_EVAL_LLM_PROVIDER")
     configured_model = env.get("SKILL_EVAL_LLM_MODEL")
     if configured_model is None:
-        model = CHAT_DEFAULT_MODELS[provider]
+        model = CLI_DEFAULT_MODEL if provider in SUBSCRIPTION_PROVIDERS else CHAT_DEFAULT_MODELS[provider]
     else:
         model = configured_model.strip()
         if not model:
@@ -609,6 +631,15 @@ def resolve_llm_provider(environ: Mapping[str, str] | None = None) -> ProviderCo
             litellm_model=f"bedrock/{model}",
             region=env.get("AWS_REGION") or "us-west-2",
         )
+    if provider in SUBSCRIPTION_PROVIDERS:
+        return ProviderConfig(
+            provider=provider,
+            model=model,
+            api_key=None,
+            base_url=None,
+            litellm_model=f"{provider}/{model}",
+            cli_path=resolve_subscription_cli(provider, env),
+        )
 
     base_url = _required(env, "SKILL_EVAL_LLM_BASE_URL").rstrip("/")
     api_key = env.get("SKILL_EVAL_LLM_API_KEY")
@@ -642,7 +673,7 @@ def resolve_embedding_provider(environ: Mapping[str, str] | None = None) -> Prov
         or env.get("SKILL_EVAL_LLM_PROVIDER")
         or _selected_provider(env, "SKILL_EVAL_EMBEDDING_PROVIDER")
     ).lower()
-    if provider in {"anthropic", "bedrock"}:
+    if provider in {"anthropic", "bedrock", *SUBSCRIPTION_PROVIDERS}:
         raise ProviderConfigurationError(
             f"SKILL_EVAL_EMBEDDING_PROVIDER is required because {provider} does not provide embeddings. "
             "Set SKILL_EVAL_EMBEDDING_PROVIDER=nv_build|openai|openai-compatible (NVIDIA_API_KEY or "
@@ -692,6 +723,48 @@ def resolve_embedding_provider(environ: Mapping[str, str] | None = None) -> Prov
 
 def _environment(environ: Mapping[str, str] | None) -> Mapping[str, str]:
     return os.environ if environ is None else environ
+
+
+def resolve_subscription_cli(provider: str, environ: Mapping[str, str] | None = None) -> str:
+    """Return the absolute path of the agent CLI a subscription provider runs.
+
+    ``SKILL_EVAL_CLAUDE_CLI`` / ``SKILL_EVAL_CODEX_CLI`` name another executable
+    or path. A missing executable is a configuration error, raised before any
+    request, so a typo is not retried as a transient failure.
+    """
+    env = _environment(environ)
+    variable = SUBSCRIPTION_CLI_ENV[provider]
+    configured = env.get(variable, "").strip() or _SUBSCRIPTION_CLI_DEFAULT[provider]
+    resolved = shutil.which(configured, path=env.get("PATH"))
+    if resolved is not None and os.name == "nt" and resolved.lower().endswith((".cmd", ".bat")):
+        # cmd.exe re-parses batch-file arguments, so only native executables are run.
+        raise ProviderConfigurationError(
+            f"{resolved} is a batch-file shim. Set {variable} to the CLI's native executable (.exe)."
+        )
+    if resolved is None:
+        raise ProviderConfigurationError(
+            f"SKILL_EVAL_LLM_PROVIDER={provider} needs the `{configured}` CLI on PATH (or set {variable}).\n\n"
+            f"Install it, then sign in with your subscription:\n  {_SUBSCRIPTION_LOGIN_HINT[provider]}"
+        )
+    return str(Path(resolved).absolute())
+
+
+def reject_subscription_provider[T](config: T, *, purpose: str = "Tier 3") -> T:
+    """Return ``config`` unless it selects a subscription (signed-in CLI) provider.
+
+    Tier 3 sends the provider's credentials into sandboxed agents and the
+    in-sandbox judge, so a subscription provider cannot serve it; this raises
+    :class:`ProviderConfigurationError` with the alternatives instead.
+    """
+    provider = getattr(config, "provider", None)
+    if provider in SUBSCRIPTION_PROVIDERS:
+        raise ProviderConfigurationError(
+            f"SKILL_EVAL_LLM_PROVIDER={provider} uses a signed-in CLI subscription, which {purpose} "
+            "cannot use: the sandboxed agents and the judge need a provider API credential.\n\n"
+            "Use the subscription for Tier 1 and Tier 2 (for example `--tiers 1,2`), and select an API "
+            "provider (nv_build, openai, anthropic, bedrock or openai-compatible) for Tier 3."
+        )
+    return config
 
 
 def has_bedrock_bearer_token(environ: Mapping[str, str] | None = None) -> bool:
@@ -951,7 +1024,7 @@ def _selected_provider(environ: Mapping[str, str], variable: str) -> str:
     if len(available) > 1:
         choices = _SUPPORTED_PROVIDERS
         if "EMBEDDING" in variable:
-            choices = choices - {"anthropic", "bedrock"}
+            choices = choices - {"anthropic", "bedrock", *SUBSCRIPTION_PROVIDERS}
         example = next(provider for provider in available if provider in choices)
         raise ProviderConfigurationError(
             f"{variable} is required.\n"
@@ -965,6 +1038,8 @@ def _selected_provider(environ: Mapping[str, str], variable: str) -> str:
     # Anthropic/Bedrock have no embedding models; do not suggest them here.
     if "EMBEDDING" not in variable:
         alternatives += "  anthropic  -> ANTHROPIC_API_KEY\n"
+        alternatives += "  claude-cli -> Claude subscription via a signed-in `claude` CLI (no API key)\n"
+        alternatives += "  codex-cli  -> ChatGPT subscription via a signed-in `codex` CLI (no API key)\n"
     raise ProviderConfigurationError(
         "No provider is configured.\n\n"
         "For NVIDIA Build, set:\n"

@@ -313,7 +313,7 @@ def _task_case_ids(arm_dir: Path) -> dict[str, str]:
 
 def _model_endpoint(model: str | None, *, require_model: bool = True) -> tuple[str, str, str]:
     """Return ``(model, base_url, api_key)`` for Gym's OpenAI-compatible policy model server."""
-    from skillevaluator.provider_config import resolve_llm_provider
+    from skillevaluator.provider_config import reject_subscription_provider, resolve_llm_provider
 
     url = os.environ.get(MODEL_URL_ENV, "").strip()
     key = os.environ.get(MODEL_API_KEY_ENV, "").strip()
@@ -328,7 +328,7 @@ def _model_endpoint(model: str | None, *, require_model: bool = True) -> tuple[s
         )
     resolved_model = model
     if not url or not key or not resolved_model:
-        provider = resolve_llm_provider()
+        provider = reject_subscription_provider(resolve_llm_provider())
         url = url or (provider.base_url or "")
         key = key or (provider.api_key or "")
         resolved_model = resolved_model or provider.model
@@ -347,7 +347,11 @@ def verifier_judge_env(skill_path: Path, grading_mode: str, env_mode: str) -> tu
     judge overrides are folded into the task templates, which the Gym environment server
     resolves from its own environment; the values never enter a task folder or row.
     """
-    from skillevaluator.provider_config import ProviderConfigurationError, resolve_llm_provider
+    from skillevaluator.provider_config import (
+        ProviderConfigurationError,
+        reject_subscription_provider,
+        resolve_llm_provider,
+    )
     from skillevaluator.tier3.evals_config import EvalsConfigError, load_evals_config
     from skillevaluator.tier3.harbor.runner import (
         _VERIFIER_JUDGE_CONTROL_ENV_VARS,
@@ -359,7 +363,7 @@ def verifier_judge_env(skill_path: Path, grading_mode: str, env_mode: str) -> tu
     )
 
     try:
-        provider = resolve_llm_provider()
+        provider = reject_subscription_provider(resolve_llm_provider())
         config, _config_path = load_evals_config(skill_path)
     except (ProviderConfigurationError, EvalsConfigError) as exc:
         raise ValueError(str(exc)) from exc
@@ -849,7 +853,11 @@ def run_nemo_gym_eval(
 ) -> dict[str, Any]:
     """Run the selected arms on NeMo Gym and return the shared results mapping."""
     from skillevaluator.evaluation.tier3_report import render_agent_eval_html_report
-    from skillevaluator.provider_config import ProviderConfigurationError, resolve_llm_provider
+    from skillevaluator.provider_config import (
+        ProviderConfigurationError,
+        reject_subscription_provider,
+        resolve_llm_provider,
+    )
     from skillevaluator.publication_identity import publication_target_from_path
     from skillevaluator.source_identity import normalized_evaluated_source
     from skillevaluator.tier3.case_ids import validate_case_ids
@@ -906,7 +914,7 @@ def run_nemo_gym_eval(
     if cli_error := nemo_gym_cli_error(gym):
         return _config_failure(cli_error)
     try:
-        provider = resolve_llm_provider()
+        provider = reject_subscription_provider(resolve_llm_provider())
         config, config_path = load_evals_config(skill_path)
     except (ProviderConfigurationError, EvalsConfigError) as exc:
         return _config_failure(str(exc))

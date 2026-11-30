@@ -110,7 +110,7 @@ def _preflight_options(skill_path: Path, params: dict[str, Any], *, harbor_runti
     runtime and credential plan, for backends that run their own agent harness.
     """
     from skillevaluator.cli import _evaluated_source_from_options
-    from skillevaluator.provider_config import resolve_llm_provider
+    from skillevaluator.provider_config import reject_subscription_provider, resolve_llm_provider
     from skillevaluator.tier3.commands import parse_agent_model_overrides, resolve_agents, validate_agents
     from skillevaluator.tier3.evals_config import (
         _validate_config,
@@ -128,7 +128,7 @@ def _preflight_options(skill_path: Path, params: dict[str, Any], *, harbor_runti
         raise ValueError("--skip-baseline and --skip-with-skill are mutually exclusive (no arm would run)")
     if params.get("reuse_baseline") and (params.get("skip_baseline") or params.get("skip_with_skill")):
         raise ValueError("--reuse-baseline is mutually exclusive with --skip-baseline and --skip-with-skill")
-    provider = resolve_llm_provider()
+    provider = reject_subscription_provider(resolve_llm_provider())
     config, config_path = load_evals_config(skill_path)
     effective = deepcopy(config)
     effective.setdefault("schema_version", 1)
