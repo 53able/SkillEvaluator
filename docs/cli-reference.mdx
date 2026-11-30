@@ -54,6 +54,7 @@ commands referenced below.
 | [doctor](#doctor) | Live-evaluation readiness check, or Tier 1 scanners and Tier 2 providers with `--tier` | Nothing |
 | [health-check](#health-check) | Quick CLI + backend readiness check, or another tier with `--tier` | Nothing |
 | [models](#models) | List models visible through the selected provider's catalog | Provider configuration/key |
+| [subscription-bridge](#subscription-bridge) | Serve an OpenAI-compatible API backed by a signed-in Claude Code or Codex CLI | A signed-in `claude` or `codex` CLI |
 | [tier3 validate](#tier3-validate) | Validate `evals/` and the optional Harbor contract | Nothing |
 | [tier3 import-traces](#tier3-import-traces) | Import redacted trace review candidates | Nothing |
 | [tier3 accept-traces](#tier3-accept-traces) | Promote explicitly reviewed trace candidates | Nothing |
@@ -1319,6 +1320,30 @@ skillevaluator models --limit 20
 | --- | --- | --- |
 | `--limit INTEGER RANGE` | `10` | Maximum number of catalog entries to show (`1<=x<=100`). |
 | `--json` | off | Emit machine-readable JSON. |
+
+## subscription-bridge
+
+Serve `POST /v1/chat/completions` and `GET /v1/models` on a local port and answer
+each request with one turn of a signed-in `claude` or `codex` CLI, so code that
+can only call an HTTP API (the Tier 3 judge, SkillSpector's LLM analysis) uses a
+Claude or ChatGPT subscription. Select it with `SKILL_EVAL_LLM_PROVIDER=openai-compatible`;
+the command prints the variables to export. Every API request needs the bearer
+token; tool calls, images and audio are rejected. See
+[Use a Claude or ChatGPT subscription](/skills/skillevaluator/configuration#use-a-claude-or-chatgpt-subscription).
+
+```bash title="Serve the Claude subscription on 127.0.0.1:8765"
+skillevaluator subscription-bridge --provider claude-cli --model sonnet --token-file ~/.config/skillevaluator/bridge-token
+```
+
+| Flag | Default | Effect |
+| --- | --- | --- |
+| `--provider [claude-cli\|codex-cli]` | required | Signed-in CLI that answers the requests. |
+| `--model TEXT` | CLI default | Model or alias used for every request; the client's `model` field is ignored. |
+| `--host TEXT` | `127.0.0.1` | Interface to listen on. Docker Desktop containers reach a loopback bridge as `host.docker.internal`. |
+| `--port INTEGER RANGE` | `8765` | Port to listen on (`0` picks a free port). |
+| `--token-file FILE` | none | Read the bearer token from this owner-only file, or create it with mode 0600. Without it, `SKILL_EVAL_BRIDGE_TOKEN` or a new printed token is used. |
+| `--max-concurrency INTEGER RANGE` | `4` | CLI turns that run at once (`1<=x<=32`); further requests wait. |
+| `--timeout FLOAT RANGE` | `600` | Seconds one CLI turn may take before the request fails with HTTP 504. |
 
 ## See also
 

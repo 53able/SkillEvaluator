@@ -435,8 +435,27 @@ def _verifier_env_vars(runtime_env: dict[str, str] | None = None) -> tuple[str, 
     return tuple(sorted(set(runtime_env or {}).intersection(staged_controls)))
 
 
+# Host variables a verifier variable may be resolved from instead of its own
+# name. The judge's base URL can come from SKILL_EVAL_CONTAINER_LLM_BASE_URL,
+# the address of a host-only endpoint as seen from inside the task sandbox.
+_VERIFIER_ENV_SOURCE_ALIASES = {"OPENAI_BASE_URL": frozenset({"SKILL_EVAL_CONTAINER_LLM_BASE_URL"})}
+_PLACEHOLDER_RE = re.compile(r"\$\{([A-Z][A-Z0-9_]*)\}")
+
+
+def _verifier_env_source(name: str, value: object) -> str:
+    """Return the host variable that resolves ``name``: an allowed alias placeholder, else itself."""
+    match = _PLACEHOLDER_RE.fullmatch(value) if isinstance(value, str) else None
+    if match and match.group(1) in _VERIFIER_ENV_SOURCE_ALIASES.get(name, ()):
+        return match.group(1)
+    return name
+
+
 def _verifier_env_block(runtime_env: dict[str, str] | None = None, indent: str = "") -> str:
-    return "\n".join(f'{indent}{name} = "${{{name}}}"' for name in _verifier_env_vars(runtime_env))
+    values = runtime_env or {}
+    return "\n".join(
+        f'{indent}{name} = "${{{_verifier_env_source(name, values.get(name))}}}"'
+        for name in _verifier_env_vars(runtime_env)
+    )
 
 
 def validate_output_provenance_key_location(

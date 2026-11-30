@@ -851,6 +851,7 @@ _NVIDIA_BUILD_KEY_FILE_ENV = "SKILLEVALUATOR_NVIDIA_API_KEY_FILE"
 _NVIDIA_BUILD_AGENT_DEFAULT_MODEL = CHAT_DEFAULT_NVIDIA
 _GATEWAY_CODEX_IMPORT_PATH = "skillevaluator.tier3.harbor.local_agents:SkillEvaluatorGatewayCodex"
 _GATEWAY_CLAUDE_IMPORT_PATH = "skillevaluator.tier3.harbor.local_agents:SkillEvaluatorGatewayClaudeCode"
+_SUBSCRIPTION_CODEX_IMPORT_PATH = "skillevaluator.tier3.harbor.local_agents:SkillEvaluatorSubscriptionCodex"
 # The OpenAI-compatible gateway wrappers and container agent wrappers are
 # allowed on Harbor-native backends (including GKE).
 _NATIVE_BACKEND_AGENT_IMPORT_PATHS = frozenset(
@@ -1298,9 +1299,14 @@ _OPERATOR_OWNED_AGENT_ENV = frozenset(
         "ANTHROPIC_API_KEY",
         "ANTHROPIC_BASE_URL",
         "ANTHROPIC_VERTEX_PROJECT_ID",
+        "CLAUDE_CODE_OAUTH_TOKEN",
         "CLAUDE_CODE_USE_BEDROCK",
         "CLAUDE_CODE_USE_VERTEX",
+        "CLAUDE_FORCE_OAUTH",
         "CLOUD_ML_REGION",
+        "CODEX_API_KEY",
+        "CODEX_AUTH_JSON_PATH",
+        "CODEX_FORCE_AUTH_JSON",
         "GCP_PROJECT",
         "GOOGLE_APPLICATION_CREDENTIALS",
         "GOOGLE_CLOUD_PROJECT",
@@ -2132,7 +2138,26 @@ def _provider_environment(config: ProviderConfig) -> dict[str, str]:
     else:
         environment["OPENAI_API_KEY"] = api_key
         environment["OPENAI_BASE_URL"] = config.base_url or ""
+        if container_base_url := _container_llm_base_url():
+            environment[CONTAINER_LLM_BASE_URL_ENV] = container_base_url
     return {name: value for name, value in environment.items() if value}
+
+
+# The judge runs inside the task sandbox, where a host-only endpoint such as a
+# loopback `skillevaluator subscription-bridge` has another address (Docker
+# Desktop: host.docker.internal). This variable gives the in-sandbox judge that
+# address while host-side requests keep SKILL_EVAL_LLM_BASE_URL.
+CONTAINER_LLM_BASE_URL_ENV = "SKILL_EVAL_CONTAINER_LLM_BASE_URL"
+
+
+def _container_llm_base_url() -> str | None:
+    value = os.environ.get(CONTAINER_LLM_BASE_URL_ENV, "").strip().rstrip("/")
+    if not value:
+        return None
+    parsed = urlparse(value)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.username or parsed.password:
+        raise ProviderConfigurationError(f"{CONTAINER_LLM_BASE_URL_ENV} must be an http(s) URL without credentials.")
+    return value
 
 
 def _local_agent_credentials(config: ProviderConfig) -> dict[str, str]:
@@ -3230,6 +3255,46 @@ def _job_judge_subprocess_env(provider_env: Mapping[str, str], grading_mode: str
     return environment
 
 
+# Agent credentials that use a Claude or ChatGPT subscription sign-in instead of
+# an API key. They are only selected with an OpenAI-compatible evaluator provider
+# (for example `skillevaluator subscription-bridge`), whose gateway cannot serve
+# the agents' tool-calling APIs.
+SUBSCRIPTION_AGENT_CREDENTIAL_SOURCES = {"claude-code": "CLAUDE_CODE_OAUTH_TOKEN", "codex": "CODEX_AUTH_JSON"}
+_SUBSCRIPTION_AGENT_ENV_NAMES = frozenset(
+    {"CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_FORCE_OAUTH", "CODEX_AUTH_JSON_PATH", "CODEX_FORCE_AUTH_JSON"}
+)
+_TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
+
+
+# Opt-in: sign-in variables such as CLAUDE_CODE_OAUTH_TOKEN are often already
+# exported in a Claude Code user's shell, so their presence alone never changes
+# an existing gateway setup's agent route.
+AGENT_AUTH_ENV = "SKILL_EVAL_AGENT_AUTH"
+
+
+def _subscription_agent_credentials(agent: str) -> dict[str, str]:
+    """Return the operator's subscription sign-in for ``agent``, or ``{}``.
+
+    Only with ``SKILL_EVAL_AGENT_AUTH=subscription``. claude-code uses ``CLAUDE_CODE_OAUTH_TOKEN`` (from ``claude setup-token``)
+    unless an explicit ``ANTHROPIC_API_KEY`` selects the API route. codex uses a
+    ChatGPT ``auth.json``: ``CODEX_AUTH_JSON_PATH``, or ``CODEX_FORCE_AUTH_JSON``
+    for ``~/.codex/auth.json``.
+    """
+    if os.environ.get(AGENT_AUTH_ENV, "").strip().lower() != "subscription":
+        return {}
+    if agent == "claude-code":
+        if os.environ.get("ANTHROPIC_API_KEY", "").strip():
+            return {}
+        token = os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "").strip()
+        return {"CLAUDE_CODE_OAUTH_TOKEN": token, "CLAUDE_FORCE_OAUTH": "1"} if token else {}
+    if agent == "codex":
+        if auth_path := os.environ.get("CODEX_AUTH_JSON_PATH", "").strip():
+            return {"CODEX_AUTH_JSON_PATH": auth_path}
+        if os.environ.get("CODEX_FORCE_AUTH_JSON", "").strip().lower() in _TRUE_VALUES:
+            return {"CODEX_FORCE_AUTH_JSON": "1"}
+    return {}
+
+
 def _agent_credentials(
     *,
     provider: ProviderConfig,
@@ -3256,6 +3321,13 @@ def _agent_credentials(
             }
         return {}
 
+    if provider.provider == "openai-compatible" and (subscription := _subscription_agent_credentials(agent)):
+        if env_mode not in HARBOR_DOCKER_ENGINE_ENV_MODES:
+            raise ValueError(
+                f"{agent} with a subscription sign-in ({', '.join(sorted(subscription))}) runs only with "
+                f"--env-mode docker or kata, not {env_mode}"
+            )
+        return subscription
     if provider.provider == "openai-compatible" and agent == "claude-code":
         return _gateway_anthropic_agent_credentials(provider, env_mode=env_mode, environment_kwargs=environment_kwargs)
     if provider.provider == "openai" and agent == "claude-code":
@@ -3313,6 +3385,26 @@ def _agent_provider_config(
             litellm_model=f"anthropic/{resolved_model}",
             region=credentials.get("CLOUD_ML_REGION"),
             credential_env="CLAUDE_CODE_USE_VERTEX",
+        )
+    if credentials.get("CLAUDE_CODE_OAUTH_TOKEN") and agent == "claude-code":
+        resolved_model = model.removeprefix("anthropic/")
+        return ProviderConfig(
+            provider="anthropic",
+            model=resolved_model,
+            api_key=None,
+            base_url=None,
+            litellm_model=f"anthropic/{resolved_model}",
+            credential_env=SUBSCRIPTION_AGENT_CREDENTIAL_SOURCES["claude-code"],
+        )
+    if agent == "codex" and (credentials.get("CODEX_AUTH_JSON_PATH") or credentials.get("CODEX_FORCE_AUTH_JSON")):
+        resolved_model = model.removeprefix("openai/")
+        return ProviderConfig(
+            provider="openai",
+            model=resolved_model,
+            api_key=None,
+            base_url=None,
+            litellm_model=f"openai/{resolved_model}",
+            credential_env=SUBSCRIPTION_AGENT_CREDENTIAL_SOURCES["codex"],
         )
     if evaluator_provider.provider in {"openai", "openai-compatible"} and agent == "claude-code":
         resolved_model = model.removeprefix("anthropic/")
@@ -3460,7 +3552,13 @@ def _resolve_agent_runtime_plan(
             environment_kwargs=environment_kwargs,
         )
         subprocess_env.update(credentials)
-        staged = {name: f"${{{name}}}" for name in (*configured_runtime_env, *credentials)}
+        # Harbor passes subscription sign-ins to the agent's own exec calls; staging
+        # them would also expose them to task setup and the verifier.
+        staged = {
+            name: f"${{{name}}}"
+            for name in (*configured_runtime_env, *credentials)
+            if name not in _SUBSCRIPTION_AGENT_ENV_NAMES
+        }
         plans[agent] = AgentRuntimePlan(
             agent=agent,
             model=models[agent],
@@ -3704,6 +3802,9 @@ def _model_for_agent(
         configured = config_agents.get(agent, {}) if isinstance(config_agents, dict) else {}
         if isinstance(configured, dict) and configured.get("model"):
             selected, source = str(configured["model"]), "evals/config.yml"
+        elif provider.provider == "openai-compatible" and _subscription_agent_credentials(agent):
+            selected = CHAT_DEFAULT_ANTHROPIC if agent == "claude-code" else CHAT_DEFAULT_OPENAI
+            source = "subscription agent default"
         elif provider.provider == "openai-compatible" and agent in GATEWAY_AGENT_DEFAULT_MODELS:
             selected, source = GATEWAY_AGENT_DEFAULT_MODELS[agent], "openai-compatible agent default"
             if agent == "claude-code":
@@ -3779,6 +3880,10 @@ def _provider_agent_import_path(provider: ProviderConfig, agent: str, env_mode: 
     """Select only the provider-specific wrappers required for this environment."""
     if agent == "hermes" and provider.provider == "nv_build" and env_mode == "docker":
         return DOCKER_AGENT_IMPORT_PATHS["hermes"]
+    if provider.provider == "openai-compatible" and _subscription_agent_credentials(agent):
+        # The stock agent signs in with the subscription; the Codex wrapper also
+        # hides the evaluator gateway's OpenAI route from Codex.
+        return _SUBSCRIPTION_CODEX_IMPORT_PATH if agent == "codex" else None
     if provider.provider == "openai-compatible" and agent == "claude-code":
         if env_mode == ENV_MODE_LOCAL:
             return "skillevaluator.tier3.harbor.local_agents:SkillEvaluatorLocalGatewayClaudeCode"
@@ -6284,8 +6389,15 @@ def _run_harbor_eval_impl(
         name: f"${{{name}}}"
         for name in verifier_env
         if name not in _VERIFIER_JUDGE_MODEL_ENV_VARS
+        and name != CONTAINER_LLM_BASE_URL_ENV
         and not (grading_mode == "custom_only" and name in _VERIFIER_JUDGE_CONTROL_ENV_VARS)
     }
+    if (
+        CONTAINER_LLM_BASE_URL_ENV in provider_env
+        and env_mode in HARBOR_DOCKER_ENGINE_ENV_MODES
+        and "OPENAI_BASE_URL" in staged_verifier_env
+    ):
+        staged_verifier_env["OPENAI_BASE_URL"] = f"${{{CONTAINER_LLM_BASE_URL_ENV}}}"
     job_judge_verifier_env = _job_judge_verifier_env(provider_env, grading_mode)
     job_judge_subprocess_env = _job_judge_subprocess_env(provider_env, grading_mode)
 

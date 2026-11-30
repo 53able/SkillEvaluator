@@ -273,7 +273,7 @@ Examples:
 
 _TOP_LEVEL_COMMAND_HELP_GROUPS = (
     ("Tier workflows", ("tier1", "tier2", "tier3")),
-    ("Core workflows", ("validate", "health-check", "doctor", "models", "dashboard")),
+    ("Core workflows", ("validate", "health-check", "doctor", "models", "subscription-bridge", "dashboard")),
     ("Repository CI", ("ci",)),
     (
         "Tier 1 · Static and security",
@@ -4727,6 +4727,55 @@ def models_command(limit: int, as_json: bool) -> None:
     from skillevaluator.model_commands import run_models_command
 
     raise SystemExit(run_models_command(limit=limit, as_json=as_json))
+
+
+@cli.command("subscription-bridge")
+@click.option(
+    "--provider",
+    "provider_name",
+    type=click.Choice(["claude-cli", "codex-cli"]),
+    required=True,
+    help="Signed-in CLI that answers the requests.",
+)
+@click.option("--model", default=None, help="Model or alias for every request (default: the CLI's default).")
+@click.option("--host", default="127.0.0.1", show_default=True, help="Interface to listen on.")
+@click.option("--port", type=click.IntRange(0, 65535), default=8765, show_default=True)
+@click.option(
+    "--token-file",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=None,
+    help="Read the bearer token from this file, or create it (mode 0600) with a new token.",
+)
+@click.option("--max-concurrency", type=click.IntRange(1, 32), default=4, show_default=True)
+@click.option("--timeout", "turn_timeout", type=click.FloatRange(1, 3600), default=600.0, show_default=True)
+def subscription_bridge_command(
+    provider_name: str,
+    model: str | None,
+    host: str,
+    port: int,
+    token_file: Path | None,
+    max_concurrency: int,
+    turn_timeout: float,
+) -> None:
+    """Serve an OpenAI-compatible API backed by a signed-in Claude Code or Codex CLI.
+
+    Point SkillEvaluator at it with SKILL_EVAL_LLM_PROVIDER=openai-compatible so
+    the Tier 3 judge and SkillSpector's LLM analysis use your subscription.
+    Ctrl+C stops it.
+    """
+    from skillevaluator.bridge_command import run_subscription_bridge
+
+    raise SystemExit(
+        run_subscription_bridge(
+            provider_name=provider_name,
+            model=model,
+            host=host,
+            port=port,
+            token_file=token_file,
+            max_concurrency=max_concurrency,
+            turn_timeout=turn_timeout,
+        )
+    )
 
 
 @cli.command("dashboard")

@@ -105,6 +105,11 @@ class PreflightResult:
     job_name: str
 
 
+# credential_env values of agent routes that sign in with a subscription (see
+# runner.SUBSCRIPTION_AGENT_CREDENTIAL_SOURCES); they have no catalog to probe.
+SUBSCRIPTION_SIGN_IN_SOURCES = frozenset({"CLAUDE_CODE_OAUTH_TOKEN", "CODEX_AUTH_JSON"})
+
+
 @dataclass(frozen=True)
 class ModelProbeResult:
     """Safe result from a provider model-catalog request."""
@@ -791,6 +796,8 @@ def credential_probe_disposition(
     )
     is_vertex = is_vertex_openapi or is_claude_vertex
 
+    if getattr(provider, "credential_env", None) in SUBSCRIPTION_SIGN_IN_SOURCES:
+        return CredentialProbeDisposition.DEGRADED
     if probe.ok:
         provider_name = provider.provider.casefold()
         if provider_name == "bedrock":
@@ -1904,6 +1911,16 @@ def _probe_vertex_openapi_model_with_deadline(
 
 def probe_model(provider: ProviderConfig, *, timeout_seconds: float = 15.0) -> ModelProbeResult:
     """Check the selected model against the provider catalog within one deadline."""
+    if getattr(provider, "credential_env", None) in SUBSCRIPTION_SIGN_IN_SOURCES:
+        # A subscription sign-in has no model catalog to list; the agent's own
+        # first request is the first check.
+        return ModelProbeResult(
+            True,
+            provider.provider,
+            provider.model,
+            "subscription sign-in; no model catalog to verify",
+            catalog_authoritative=False,
+        )
     if provider.provider == "bedrock":
         return _probe_bedrock_model_with_deadline(provider, timeout_seconds=timeout_seconds)
     if provider.provider == "anthropic" and (

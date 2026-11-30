@@ -468,6 +468,17 @@
         {"default": "reports", "name": "output_dir", "opts": ["--output-dir", "-o"], "param_type": "option", "type": "directory"}
       ]
     },
+    "subscription-bridge": {
+      "params": [
+        {"choices": ["claude-cli", "codex-cli"], "name": "provider_name", "opts": ["--provider"], "param_type": "option", "required": true},
+        {"name": "model", "opts": ["--model"], "param_type": "option", "type": "text"},
+        {"default": "127.0.0.1", "name": "host", "opts": ["--host"], "param_type": "option", "type": "text"},
+        {"default": "8765", "name": "port", "opts": ["--port"], "param_type": "option", "type": "integer range"},
+        {"name": "token_file", "opts": ["--token-file"], "param_type": "option", "type": "file"},
+        {"default": "4", "name": "max_concurrency", "opts": ["--max-concurrency"], "param_type": "option", "type": "integer range"},
+        {"default": "600.0", "name": "turn_timeout", "opts": ["--timeout"], "param_type": "option", "type": "float range"}
+      ]
+    },
     "tier1": {
       "commands": {
         "lint-scripts": {

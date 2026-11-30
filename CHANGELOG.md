@@ -10,8 +10,22 @@ All notable changes to SkillEvaluator are documented in this file.
   requests through a signed-in Claude Code or Codex CLI so a Claude or ChatGPT
   subscription pays instead of an API key. They serve Tier 1 LLM checks,
   Tier 2 duplicate verdicts, dataset generation and Tier 3 feedback chat.
-  Tier 3 runs and embeddings still need an API provider and reject them with a
-  configuration error.
+
+- Add `skillevaluator subscription-bridge`, an OpenAI-compatible
+  `/v1/chat/completions` server on loopback that answers with a signed-in
+  Claude Code or Codex CLI. As an `openai-compatible` provider it serves
+  SkillSpector's LLM analysis and the Tier 3 judge on a subscription. It
+  requires a bearer token, bounds request size and concurrent turns, and
+  rejects tool calls.
+
+- With `SKILL_EVAL_AGENT_AUTH=subscription`, Tier 3 agents sign in with a
+  subscription next to an `openai-compatible` evaluator provider: Claude Code with
+  `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token`) and Codex with a ChatGPT
+  `auth.json` (`CODEX_FORCE_AUTH_JSON` or `CODEX_AUTH_JSON_PATH`), in Docker or
+  Kata. The sign-ins reach only the agent's own commands, skills cannot set
+  them, and credential validation reports them as unverified (`degraded`).
+  `SKILL_EVAL_CONTAINER_LLM_BASE_URL` gives the in-sandbox judge a
+  container-reachable address for a host-only endpoint such as the bridge.
 
 - All-tier CI accepts an optional digest-pinned Tier 3 runtime for Docker mode
   on Linux x86-64. GitHub uses `tier3-image` and GitLab uses

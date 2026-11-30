@@ -673,6 +673,34 @@ class SkillEvaluatorLocalGatewayClaudeCode(SkillEvaluatorLocalClaudeCode, SkillE
     """Use the local CLI while preserving the selected gateway catalog ID."""
 
 
+class SkillEvaluatorSubscriptionCodex(SkillEvaluatorCodex):
+    """Codex signed in with a ChatGPT ``auth.json`` next to an OpenAI-compatible evaluator gateway.
+
+    The Harbor parent environment carries the evaluator gateway's OpenAI route
+    for the verifier. Codex would otherwise treat that route as a user-supplied
+    endpoint and send the trial there, so it is hidden from this agent; Codex
+    then talks to ChatGPT with the uploaded sign-in.
+    """
+
+    _HIDDEN_ENV = frozenset({"OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_API_BASE", "CODEX_API_KEY"})
+
+    @classmethod
+    def resolve_model_connection_config(cls, model_name, resolve_env, **options):
+        """Resolve the connection as if the gateway's OpenAI variables were unset."""
+
+        def resolve_visible(*names: str):
+            visible = [name for name in names if name not in cls._HIDDEN_ENV]
+            return resolve_env(*visible) if visible else None
+
+        return super().resolve_model_connection_config(model_name, resolve_visible, **options)
+
+    def _env_sources(self):
+        return tuple(
+            {name: value for name, value in source.items() if name not in self._HIDDEN_ENV}
+            for source in super()._env_sources()
+        )
+
+
 class SkillEvaluatorGatewayCodex(SkillEvaluatorCodex):
     """Use an explicit Responses gateway without truncating its catalog model ID."""
 

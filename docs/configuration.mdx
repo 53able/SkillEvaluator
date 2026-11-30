@@ -205,15 +205,59 @@ System prompts reach the CLI through a file and user prompts through stdin. Skil
 | `SKILL_EVAL_CODEX_HOME` | Codex home used for `codex-cli` instead of `CODEX_HOME`, signed in separately. |
 | `SKILL_EVAL_CLAUDE_CLI_LANGUAGE` | Reply language pinned for `claude-cli` (default `english`), because an account language preference still reaches print mode. Empty keeps the account preference. |
 
-Limits:
+What each part of SkillEvaluator needs on a subscription:
 
-- **Tier 1 and the LLM steps that run on your machine work**: `rubric-eval`, `--llm-verify`, Tier 2 duplicate verdicts, `create-eval-dataset`, and Tier 3 feedback chat.
-- **Embeddings are not included.** Tier 2 similarity still needs `SKILL_EVAL_EMBEDDING_PROVIDER` (`nv_build`, `openai` or `openai-compatible`) with its key.
-- **Tier 3 is rejected.** Its agents and judge run in a sandbox and need a provider API credential, so `tier3` and `validate` with Tier 3 stop with a configuration error. Use `--tiers 1,2`, or an API provider for Tier 3.
-- **SkillSpector's LLM analysis** cannot use the subscription. `--llm` on `tier1`, `validate` or `security-scan` also requests it, so the security check reports incomplete or failed LLM analysis and the command exits non-zero. Run the static checks with `--no-llm` and the rubric with `rubric-eval`, or set `SKILLSPECTOR_PROVIDER` with its own API key ([SkillSpector bridge](#skillspector-bridge)).
-- The CLIs do not expose temperature or output-token limits, so those settings keep the CLI defaults, and each request starts a CLI process (a few seconds of overhead). Subscription usage limits apply; an HTTP status the CLI reports (429, 5xx) is retried like the API providers.
-- On Windows, the CLI must be a native executable; npm `.cmd` shims are rejected.
-- `skillevaluator models` has no catalog for these providers.
+| Part | How it runs without an API key |
+| --- | --- |
+| Tier 1 LLM checks (`rubric-eval`, `--llm-verify`), Tier 2 duplicate verdicts, `create-eval-dataset`, `tier3 feedback` | `claude-cli` or `codex-cli` directly |
+| SkillSpector LLM analysis (`--llm`), the Tier 3 judge | The [subscription bridge](#serve-the-subscription-over-http) as an `openai-compatible` provider |
+| Tier 3 agents | Their own sign-in: [Claude Code OAuth token or Codex `auth.json`](#run-tier-3-on-a-subscription) |
+| Embeddings (Tier 2 similarity, decoys) | No Claude or ChatGPT plan includes an embeddings API: use a [local embedding model](#fully-local-setup) |
+
+`claude-cli` and `codex-cli` themselves do not serve SkillSpector's LLM analysis or Tier 3: `--llm` then reports incomplete LLM analysis, and Tier 3 stops with a configuration error. Use the bridge for those.
+
+The CLIs do not expose temperature or output-token limits, so those settings keep the CLI defaults, and each request starts a CLI process (a few seconds of overhead). Subscription usage limits apply; an HTTP status the CLI reports (429, 5xx) is retried like the API providers. On Windows, the CLI must be a native executable; npm `.cmd` shims are rejected. `skillevaluator models` has no catalog for these providers.
+
+#### Serve the subscription over HTTP
+
+`skillevaluator subscription-bridge` serves an OpenAI-compatible `POST /v1/chat/completions` and `GET /v1/models` on loopback and answers each request with one turn of the signed-in CLI, isolated as described above. Point the `openai-compatible` provider at it:
+
+```bash title="Terminal 1: the bridge"
+skillevaluator subscription-bridge --provider claude-cli --model sonnet \
+  --token-file ~/.config/skillevaluator/bridge-token
+```
+
+```bash title="Terminal 2: SkillEvaluator"
+export SKILL_EVAL_LLM_PROVIDER=openai-compatible
+export SKILL_EVAL_LLM_BASE_URL=http://127.0.0.1:8765/v1
+export SKILL_EVAL_LLM_MODEL=sonnet
+export SKILL_EVAL_LLM_API_KEY="$(cat ~/.config/skillevaluator/bridge-token)"
+skillevaluator security-scan ./my-skill --llm
+```
+
+The bridge serves one model (the client's `model` field is ignored), requires its bearer token on every API request, bounds request size and concurrent CLI turns (`--max-concurrency`, default 4), and rejects tool calls, images and audio. It is for your own runs: keep it on loopback and do not share the token, so no one else uses your subscription through it. See [`subscription-bridge`](/skills/skillevaluator/cli-reference#subscription-bridge) for its options.
+
+#### Run Tier 3 on a subscription
+
+Tier 3 needs two roles ([Tier 3 credentials](#tier-3-credentials-two-roles)). With the bridge as the evaluator provider, the judge runs through the bridge. With `SKILL_EVAL_AGENT_AUTH=subscription`, each agent signs in with its own subscription instead of the bridge's URL and token:
+
+| Agent | Sign-in | Export |
+| --- | --- | --- |
+| `claude-code` | Claude Pro, Max, Team or Enterprise token from `claude setup-token` | `CLAUDE_CODE_OAUTH_TOKEN` |
+| `codex` | ChatGPT sign-in file from `codex login` | `CODEX_FORCE_AUTH_JSON=1` for `~/.codex/auth.json`, or `CODEX_AUTH_JSON_PATH=/path/to/auth.json` |
+
+```bash title="Tier 3 with the bridge judge and a Codex sign-in (Docker Desktop)"
+export SKILL_EVAL_CONTAINER_LLM_BASE_URL=http://host.docker.internal:8765/v1
+export SKILL_EVAL_AGENT_AUTH=subscription
+export CODEX_FORCE_AUTH_JSON=1
+skillevaluator tier3 evaluate ./my-skill --agents codex --env-mode docker
+```
+
+- The judge runs inside the task sandbox, where `127.0.0.1` is the sandbox itself. `SKILL_EVAL_CONTAINER_LLM_BASE_URL` gives the in-sandbox judge the bridge's address from a container (`host.docker.internal` on Docker Desktop; on Linux, the Docker bridge gateway address with the bridge listening on it via `--host`). Host-side requests keep `SKILL_EVAL_LLM_BASE_URL`.
+- Sign-ins are used only with `SKILL_EVAL_AGENT_AUTH=subscription`, `--env-mode docker` or `kata`, and an `openai-compatible` evaluator provider; an exported `CLAUDE_CODE_OAUTH_TOKEN` alone does not change an existing gateway setup. An explicit `ANTHROPIC_API_KEY` keeps Claude Code on the API. Without `--agent-model`, Claude Code uses `claude-opus-5-5` and Codex `gpt-6.1-sol`; pick a model your plan includes.
+- The token and the `auth.json` path are passed only to the agent's own commands, not staged into the task environment that task setup and the verifier use, and a skill's `evals/config.yml` cannot set them. The agent itself holds the sign-in, so the skill under evaluation, which runs inside the agent's session, can read it: evaluate only skills you trust with your subscription. Catalog checks cannot verify a sign-in, so credential validation reports `degraded` for these agents.
+- Codex receives a copy of `auth.json` in the sandbox. If Codex renews the sign-in there, the copy on your machine can stop working; run `codex login` again if that happens.
+- Anthropic permits subscription sign-in for ordinary use of Claude Code by the subscriber ([legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)). The bridge and the Tier 3 agent run the unmodified `claude` binary on your own account; do not route other people's requests through your subscription.
 
 ## Embeddings
 
@@ -473,7 +517,7 @@ Setting `SKILLSPECTOR_PROVIDER` yourself overrides the bridge, but it must name 
     More than one of `NVIDIA_API_KEY`, `OPENAI_API_KEY`, and `ANTHROPIC_API_KEY` is exported, so auto-selection refuses to guess. Set `SKILL_EVAL_LLM_PROVIDER` to the provider you want (single-key auto-detection is unaffected). Relatedly, an exported-but-empty `SKILL_EVAL_LLM_MODEL` is also an error — unset it to use the provider default, or set a model name.
   </Accordion>
   <Accordion title="&quot;SKILL_EVAL_EMBEDDING_PROVIDER is required because anthropic does not provide embeddings&quot;">
-    Your LLM provider is `anthropic`, `bedrock`, `claude-cli` or `codex-cli`, and none of them offers an embeddings API. Set `SKILL_EVAL_EMBEDDING_PROVIDER` to `openai`, `nv_build`, or `openai-compatible` with the matching credential — see [Embeddings](#embeddings).
+    Your LLM provider is `anthropic`, `bedrock`, `claude-cli` or `codex-cli`, and none of them offers an embeddings API. For a subscription setup, use a [local embedding model](#fully-local-setup). Set `SKILL_EVAL_EMBEDDING_PROVIDER` to `openai`, `nv_build`, or `openai-compatible` with the matching credential — see [Embeddings](#embeddings).
   </Accordion>
   <Accordion title="A gateway rejects the default model or API">
     Check your gateway's catalog and API support. Override `SKILL_EVAL_LLM_MODEL`, `SKILL_EVAL_EMBEDDING_MODEL`, or `--agent-model AGENT=MODEL` with its exact model IDs. OpenCode uses Chat Completions, Codex uses Responses, and Claude Code uses Anthropic Messages; a server exposing only one API cannot run all three harnesses. Older releases requiring an explicit model must be upgraded to use these defaults. Local servers still require the key variable even if they ignore its value.
