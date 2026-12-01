@@ -169,8 +169,9 @@ reports. No Pages settings, site history branch or report URL are needed.
    - For `skill-checks-stable.yml@stable`, use the
      [stable comment template](templates/manual/comment-skill-checks-stable.yml) once
      the channel includes `comment-skill-checks-stable.yml`.
-   - For a versioned scan, use the
-     [1.2.1 comment template](bundles/1.2.1/comment-skill-checks.yml).
+   - For a versioned scan, copy the comment template from the same bundle as
+     your scan workflow. For new setups, use the
+     [1.3.0 comment template](bundles/1.3.0/comment-skill-checks.yml).
      Set its `uses:` and `tools-ref` to the reviewed comment revision and
      `trusted-evaluator-shas` to the approved scanner revision.
 3. After all scan-file edits, run
@@ -494,10 +495,12 @@ not embed source timestamps. Installed sources never change inside the image,
 so Python does not re-check them on import. Do not bind-mount replacement
 Python files over single installed modules; rebuild the image instead.
 
-## Updating scanner locks
+## Updating image dependency locks
 
-`ci/requirements/*.in` records direct scanner inputs; the corresponding `.txt`
-files pin every resolved package and its hashes for Linux amd64/Python 3.12.
+`ci/requirements/*.in` records the direct dependencies for scanners and image
+build tools. The corresponding `.txt` files pin each resolved package and its
+hashes for Linux amd64 and Python 3.12. The Tier 3 image uses
+`skillevaluator-build.txt` to build the evaluator wheel offline.
 SkillSpector uses an immutable source archive with a content hash and a separate
 locked build environment. Regenerate locks deliberately, review the diff, then
 build and run the real image verification:
